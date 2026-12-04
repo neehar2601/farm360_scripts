@@ -97,6 +97,7 @@ services:
     environment:
       <<: [*db-env, *log-env]
       SERVICE_NAME: auth-service
+      UV_THREADPOOL_SIZE: ${UV_THREADPOOL_SIZE:-8}
       DB_NAME: ${AUTH_DB_NAME:-farm360_auth}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?}
       FARM_SERVICE_URL: http://farm-service:4001
@@ -121,6 +122,7 @@ services:
       <<: [*db-env, *log-env]
       SERVICE_NAME: farm-service
       DB_NAME: ${FARM_DB_NAME:-farm360_farm}
+      AUTH_SERVICE_URL: http://auth-service:4000
       WORKER_SERVICE_URL: http://worker-service:4002
       JWT_SECRET: ${JWT_SECRET:?}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?}

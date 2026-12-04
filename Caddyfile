@@ -21,10 +21,18 @@
 }
 
 (farm360_api) {
-	handle /auth/* {
-		reverse_proxy {$AUTH_UPSTREAM:localhost:4000}
+	# Service-to-service endpoints are NEVER public (blocked at edge + token-protected)
+	handle /auth/internal/* {
+		respond 404
 	}
-	handle /admin/* {
+	handle /farm/internal/* {
+		respond 404
+	}
+	handle /internal/* {
+		respond 404
+	}
+
+	handle /auth/* {
 		reverse_proxy {$AUTH_UPSTREAM:localhost:4000}
 	}
 	handle /uploads/* {
@@ -32,11 +40,6 @@
 	}
 	handle /api/sp/* {
 		reverse_proxy {$SP_UPSTREAM:localhost:4003}
-	}
-
-	# Service-to-service endpoints are never public (token-protected, but also blocked here)
-	handle /farm/internal/* {
-		respond 404
 	}
 
 	# For overlapping paths (/farm/*, /workers*, etc.):
@@ -62,6 +65,10 @@
 # ── Main app (farmer / service-provider frontend) ─────────────────────────────
 :80 {
 	encode gzip
+	# Super Admin APIs are strictly isolated to :8081 (never reachable on public :80)
+	handle /admin/* {
+		respond 404
+	}
 	import farm360_api
 
 	# Frontend (Vite dev server started by ./start.sh; HMR websocket is proxied too).
@@ -81,6 +88,9 @@
 # ── Admin portal (optional second port — restrict it to your IP in the SG) ────
 :8081 {
 	encode gzip
+	handle /admin/* {
+		reverse_proxy {$AUTH_UPSTREAM:localhost:4000}
+	}
 	import farm360_api
 
 	handle {
