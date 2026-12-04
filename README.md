@@ -45,13 +45,16 @@ FarmSight 360 uses a **Decentralized 4-Database-per-Service Architecture** where
   │ (Postgres 5432)│   │ (Postgres 5432)│   │ (Postgres 5432)│   │ (Postgres 5432)│
   ├────────────────┤   ├────────────────┤   ├────────────────┤   ├────────────────┤
   │ • users        │   │ • farms        │   │ • workers      │   │ • sp_users     │
-  │ • refresh_     │   │ • crops        │   │   (universal)  │   │ • sp_services  │
-  │   tokens       │   │ • crop_harvests│   │ • worker_      │   │ • sp_capacity  │
-  │ • password_    │   │ • crop_segreg. │   │   balances     │   │ • sp_blocked_  │
-  │   reset_tokens │   │ • crop_sales   │   │ • worker_      │   │   dates        │
-  │                │   │ • inventory_*  │   │   attendance   │   │ • sp_bookings  │
-  │                │   │ • service_     │   │ • worker_txs   │   │ • sp_invoices* │
-  │                │   │   payments     │   │ • farm_workers │   │ • sp_payments  │
+  │   (farms_cache)│   │ • crops        │   │   (per-farm)   │   │ • sp_services  │
+  │ • refresh_     │   │ • crop_harvests│   │ • worker_      │   │ • sp_capacity  │
+  │   tokens       │   │ • crop_segreg. │   │   balances     │   │ • sp_blocked_  │
+  │ • password_    │   │ • crop_sales   │   │ • worker_      │   │   dates        │
+  │   reset_tokens │   │ • inventory_*  │   │   wage_history │   │ • sp_bookings  │
+  │                │   │ • service_     │   │ • worker_att.  │   │ • sp_invoices* │
+  │                │   │   payments     │   │ • worker_txs   │   │ • sp_payments  │
+  │                │   │ • dashboard_   │   │ • labor/settle │   │ • sp_refresh_  │
+  │                │   │   cache        │   │   summaries    │   │   tokens       │
+  │                │   │ • revocations  │   │ • revocations  │   │                │
   └────────────────┘   └────────────────┘   └────────────────┘   └────────────────┘
 ```
 
@@ -60,14 +63,14 @@ FarmSight 360 uses a **Decentralized 4-Database-per-Service Architecture** where
 ## 🗄️ Key Decentralized Data Design Principles
 
 1. **4 Isolated PostgreSQL Databases**:
-   - **`farm360_auth` (`auth-service :4000`)**: Owns `users`, `refresh_tokens`, and `password_reset_tokens`.
-   - **`farm360_farm` (`farm-service :4001`)**: Owns `farms`, `crops`, `crop_harvests`, `crop_segregations`, `crop_sales`, `inventory_categories`, `inventory_items`, `inventory_transactions`, and `service_payments`.
-   - **`farm360_worker` (`worker-service :4002`)**: Owns universal `workers` (shared across farms/users with unique `worker_code` like `W-687B3AD3`), per-farm `worker_balances` (custom daily wage, role, loan & deposit balance, `is_active`), `worker_attendance`, `worker_transactions`, and the `farm_workers` read view.
+   - **`farm360_auth` (`auth-service :4000`)**: Owns `users` (including `default_farm_id` and `farms_cache` JSONB), `refresh_tokens`, and `password_reset_tokens`.
+   - **`farm360_farm` (`farm-service :4001`)**: Owns `farms`, `crops`, `crop_harvests`, `crop_segregations`, `crop_sales`, `inventory_categories`, `inventory_items` (with trigger-maintained `avg_unit_cost`), `inventory_transactions`, `service_payments`, `farm_dashboard_cache`, and `access_revocations`.
+   - **`farm360_worker` (`worker-service :4002`)**: Owns per-farm `workers` (`user_id`, `farm_id`), `worker_balances` (daily wage, role, loan & deposit balance, `settled_through`, `is_active`), `worker_wage_history`, `worker_attendance`, `worker_transactions`, `monthly_labor_summary`, `worker_settlement_summary`, `access_revocations`, and the `farm_workers` read view.
    - **`farm360_sp` (`sp-service :4003`)**: Owns `sp_users`, `sp_services`, `sp_capacity`, `sp_blocked_dates`, `sp_bookings`, `sp_invoices`, `sp_invoice_items`, `sp_invoice_events`, `sp_payments`, and `sp_refresh_tokens`.
 2. **Composite `(user_id, farm_id)` Ownership**:
    - Every farm-scoped table in `farm360_farm` and `farm360_worker` stamps both `user_id` and `farm_id` via PostgreSQL triggers, enabling `O(1)` user-level queries and cascading tenant purges without cross-DB joins.
-3. **Universal Shared Workforce**:
-   - Workers are global identities (`workers`) linked to individual farms via `worker_balances`. Multiple farm owners can search the shared directory (by phone, `worker_code`, or location) and link the same worker to their farm with completely isolated wages, loans, and attendance ledgers.
+3. **Isolated Per-Farm Workforce (`009_per_farm_workers.sql`)**:
+   - Each farm maintains its own private worker roster (`workers` + 1-to-1 `worker_balances`), allowing independent farmers to add the same worker without cross-tenant blocking or data exposure, while preserving effective-dated wage history and settle-and-lock payroll ledgers.
 
 ---
 
