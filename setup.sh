@@ -118,6 +118,19 @@ fi
 $SUDO systemctl enable --now postgresql 2>/dev/null || $SUDO service postgresql start 2>/dev/null || \
   warn "Could not start PostgreSQL automatically — start it manually"
 
+# ── 3a. npm dependencies (installed BEFORE DB setup so farm360_db has pg/dotenv) ─
+step "npm dependencies"
+for proj in "${NODE_PROJECTS[@]}"; do
+  [ -f "$ROOT/$proj/package.json" ] || { warn "Skipping $proj (no package.json)"; continue; }
+  echo "  📦 $proj"
+  if [ -f "$ROOT/$proj/package-lock.json" ]; then
+    (cd "$ROOT/$proj" && as_user npm ci --no-audit --no-fund) || (cd "$ROOT/$proj" && as_user npm install --no-audit --no-fund)
+  else
+    (cd "$ROOT/$proj" && as_user npm install --no-audit --no-fund)
+  fi
+done
+ok "Dependencies installed"
+
 cat <<EOF
 
 $(echo -e "\033[1;36m")  ▶ MANUAL STEP — create the PostgreSQL user and 4 decentralized databases$(echo -e "\033[0m")
@@ -193,20 +206,7 @@ cat <<EOF
 EOF
 pause "Press Enter once the .env files are updated…"
 
-# ── 5. npm dependencies ───────────────────────────────────────────────────────
-step "npm dependencies"
-for proj in "${NODE_PROJECTS[@]}"; do
-  [ -f "$ROOT/$proj/package.json" ] || { warn "Skipping $proj (no package.json)"; continue; }
-  echo "  📦 $proj"
-  if [ -f "$ROOT/$proj/package-lock.json" ]; then
-    (cd "$ROOT/$proj" && as_user npm ci --no-audit --no-fund) || (cd "$ROOT/$proj" && as_user npm install --no-audit --no-fund)
-  else
-    (cd "$ROOT/$proj" && as_user npm install --no-audit --no-fund)
-  fi
-done
-ok "Dependencies installed"
-
-# ── 6. Launch ─────────────────────────────────────────────────────────────────
+# ── 5. Launch ─────────────────────────────────────────────────────────────────
 if $START; then
   step "Running start.sh"
   as_user chmod +x "$ROOT/start.sh"
