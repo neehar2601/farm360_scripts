@@ -14,7 +14,13 @@ NODE_MAJOR="${NODE_MAJOR:-20}"
 DB_HOST="${DB_HOST:-localhost}"
 DB_PORT="${DB_PORT:-5432}"
 DB_USER="${DB_USER:-farm360}"
-DB_PASSWORD="${DB_PASSWORD:-farmsync@360}"
+DB_PASSWORD="${DB_PASSWORD:-}"
+if [ -z "$DB_PASSWORD" ] && [ -f "$ROOT/farm360_db/.env" ]; then
+  DB_PASSWORD="$(grep -E '^DB_PASSWORD=' "$ROOT/farm360_db/.env" | head -n1 | cut -d= -f2-)"
+fi
+if [ -z "$DB_PASSWORD" ]; then
+  DB_PASSWORD="$(openssl rand -hex 16 2>/dev/null || echo 'change_me_db_password')"
+fi
 AUTH_DB_NAME="${AUTH_DB_NAME:-farm360_auth}"
 FARM_DB_NAME="${FARM_DB_NAME:-farm360_farm}"
 WORKER_DB_NAME="${WORKER_DB_NAME:-farm360_worker}"

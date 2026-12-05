@@ -199,7 +199,10 @@ success "Node.js $NODE_VER"
 DB_HOST="${DB_HOST:-localhost}"
 DB_PORT_PG="${DB_PORT:-5432}"
 DB_USER="${DB_USER:-farm360}"
-DB_PASSWORD="${DB_PASSWORD:-farmsync@360}"
+DB_PASSWORD="${DB_PASSWORD:-}"
+if [ -z "$DB_PASSWORD" ] && [ -f "$DB_DIR/.env" ]; then
+  DB_PASSWORD="$(grep -E '^DB_PASSWORD=' "$DB_DIR/.env" | head -n1 | cut -d= -f2-)"
+fi
 AUTH_DB_NAME="${AUTH_DB_NAME:-farm360_auth}"
 FARM_DB_NAME="${FARM_DB_NAME:-farm360_farm}"
 WORKER_DB_NAME="${WORKER_DB_NAME:-farm360_worker}"
