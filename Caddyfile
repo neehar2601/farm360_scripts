@@ -1,6 +1,6 @@
 # Farm360 reverse proxy (Caddy) — single public entrypoint.
 #
-# Native EC2 (no Docker):  ./docker/run-caddy-native.sh
+# Native EC2 (no Docker):  ./run-caddy-native.sh
 # Upstreams default to localhost; override via env (e.g. in docker-compose use service names):
 #   AUTH_UPSTREAM=auth-service:4000  FARM_UPSTREAM=farm-service:4001 ...
 #
@@ -18,9 +18,18 @@
 	# ":80" site address below with the domain name and open 80+443: Caddy then
 	# obtains and renews HTTPS certificates automatically.
 	auto_https off
+	# Native default is loopback-only; Compose overrides this onto its private
+	# caddy_admin network shared only with Prometheus.
+	admin {$CADDY_ADMIN:127.0.0.1:2019}
+	metrics
 }
 
 (farm360_api) {
+	# Do not expose backend metrics through either public Caddy site.
+	handle /metrics* {
+		respond 404
+	}
+
 	# Service-to-service endpoints are NEVER public (blocked at edge + token-protected)
 	handle /auth/internal/* {
 		respond 404

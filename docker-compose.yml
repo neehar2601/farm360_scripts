@@ -37,7 +37,7 @@ services:
 
   # ── One-shot database migration runner against external DB ───────────────────
   migrate:
-    build: ./farm360_db
+    build: ../farm360_db
     restart: "no"
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -60,6 +60,7 @@ services:
       - "443:443"
       - "8081:8081"   # Admin Portal (restrict inbound to your IP in security group)
     environment:
+      CADDY_ADMIN: "${CADDY_ADMIN_IP:-172.30.250.2}:2019"
       AUTH_UPSTREAM: auth-service:4000
       FARM_UPSTREAM: farm-service:4001
       WORKER_UPSTREAM: worker-service:4002
@@ -67,7 +68,7 @@ services:
       FRONTEND_UPSTREAM: frontend:80
       ADMIN_UPSTREAM: admin:80
     volumes:
-      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
@@ -77,22 +78,115 @@ services:
       - sp-service
       - frontend
       - admin
+    networks:
+      default: {}
+      caddy_admin:
+        ipv4_address: ${CADDY_ADMIN_IP:-172.30.250.2}
+        aliases:
+          - caddy-admin
+
+  # Private observability stack. Only Grafana and Prometheus bind host ports,
+  # and both are restricted to host loopback.
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-10GB}
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus-compose.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alert.rules.yml:/etc/prometheus/alert.rules.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - caddy
+      - auth-service
+      - farm-service
+      - worker-service
+      - sp-service
+      - postgres-exporter
+      - node-exporter
+      - cadvisor
+    networks:
+      default: {}
+      caddy_admin: {}
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set a unique GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning/datasources/prometheus-compose.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+    depends_on:
+      - prometheus
+
+  # Read-only PostgreSQL metrics. Credentials are separate from app DB credentials.
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      DATA_SOURCE_URI: "${DB_HOST:?set DB_HOST in .env}:${DB_PORT:-5432}/${DB_MONITOR_DATABASE:-farm360_auth}?sslmode=${DB_SSLMODE:-prefer}"
+      DATA_SOURCE_USER: ${DB_MONITOR_USER:?Set a dedicated DB_MONITOR_USER in .env}
+      DATA_SOURCE_PASS: ${DB_MONITOR_PASSWORD:?Set a dedicated DB_MONITOR_PASSWORD in .env}
+    expose:
+      - "9187"
+    networks:
+      - default
+    depends_on:
+      - db-proxy
+
+  # Host and container metrics are only available in the Docker deployment.
+  node-exporter:
+    image: prom/node-exporter:v1.9.0
+    restart: unless-stopped
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=:9100
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    restart: unless-stopped
+    privileged: true
+    devices:
+      - /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
 
   # ── Frontend SPA ────────────────────────────────────────────────────────────
   frontend:
-    build: ./farm360_frontend
+    build: ../farm360_frontend
     <<: *common
     # No host ports published: internal to Docker network, routed via Caddy (:80)
 
   # ── Admin Portal SPA ────────────────────────────────────────────────────────
   admin:
-    build: ./farm360_admin
+    build: ../farm360_admin
     <<: *common
     # No host ports published: internal to Docker network, routed via Caddy (:8081)
 
   # ── Microservices (internal only, no direct host ports) ─────────────────────
   auth-service:
-    build: ./farm360_backend/auth-service
+    build: ../farm360_backend/auth-service
     <<: *common
     environment:
       <<: [*db-env, *log-env]
@@ -116,7 +210,7 @@ services:
       migrate: { condition: service_completed_successfully }
 
   farm-service:
-    build: ./farm360_backend/farm-service
+    build: ../farm360_backend/farm-service
     <<: *common
     environment:
       <<: [*db-env, *log-env]
@@ -131,7 +225,7 @@ services:
       migrate: { condition: service_completed_successfully }
 
   worker-service:
-    build: ./farm360_backend/worker-service
+    build: ../farm360_backend/worker-service
     <<: *common
     environment:
       <<: [*db-env, *log-env]
@@ -145,7 +239,7 @@ services:
       migrate: { condition: service_completed_successfully }
 
   sp-service:
-    build: ./farm360_backend/sp-service
+    build: ../farm360_backend/sp-service
     <<: *common
     environment:
       <<: [*db-env, *log-env]
@@ -169,3 +263,12 @@ volumes:
   auth_uploads:
   caddy_data:
   caddy_config:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  caddy_admin:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${CADDY_ADMIN_SUBNET:-172.30.250.0/29}

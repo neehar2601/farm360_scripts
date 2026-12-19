@@ -1,0 +1,160 @@
+groups:
+  - name: farm360-availability
+    rules:
+      - alert: MonitoringTargetDown
+        expr: up{job=~"auth-service|farm-service|worker-service|sp-service|caddy|postgres-exporter"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Farm360 target {{ $labels.job }} is down"
+          description: "Prometheus has failed to scrape {{ $labels.instance }} for at least 2 minutes."
+
+      - alert: PostgreSQLUnavailable
+        expr: pg_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL exporter cannot connect to the database"
+          description: "The postgres_exporter target is scraped, but its PostgreSQL connection has failed for at least 2 minutes."
+
+      - alert: PostgreSQLHighConnections
+        expr: |
+          sum(pg_stat_database_numbackends)
+          /
+          clamp_min(max(pg_settings_max_connections), 1) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL connections exceed 85% of capacity"
+          description: "Connected backends are above 85% of max_connections for at least 5 minutes."
+
+      - alert: PostgreSQLDeadlocks
+        expr: sum by (datname) (increase(pg_stat_database_deadlocks[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL deadlocks detected"
+          description: "Database {{ $labels.datname }} recorded deadlocks in the last 5 minutes."
+
+      - alert: PostgreSQLLowCacheHitRatio
+        expr: |
+          (
+            sum by (datname) (rate(pg_stat_database_blks_hit[5m]))
+            /
+            clamp_min(
+              sum by (datname) (rate(pg_stat_database_blks_hit[5m]))
+              + sum by (datname) (rate(pg_stat_database_blks_read[5m])),
+              0.001
+            )
+          ) < 0.9
+          and
+          (
+            sum by (datname) (rate(pg_stat_database_blks_hit[5m]))
+            + sum by (datname) (rate(pg_stat_database_blks_read[5m]))
+          ) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL shared-buffer cache hit ratio is below 90%"
+          description: "Database {{ $labels.datname }} has sustained low block cache hits; assess workload and memory sizing."
+
+      - alert: PostgreSQLReplicationLag
+        expr: pg_replication_is_replica == 1 and pg_replication_lag_seconds > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL replica lag exceeds 30 seconds"
+          description: "This alert is relevant only when the monitored PostgreSQL instance is a replica."
+
+      - alert: Farm360High5xxRate
+        expr: |
+          (
+            sum by (service) (rate(http_requests_total{status_class="5xx"}[5m]))
+            /
+            clamp_min(sum by (service) (rate(http_requests_total[5m])), 0.001)
+          ) > 0.05
+          and
+          sum by (service) (rate(http_requests_total[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Farm360 5xx rate is above 5%"
+          description: "Service {{ $labels.service }} has returned more than 5% 5xx responses for at least 5 minutes."
+
+      - alert: CaddyHigh5xxRate
+        expr: |
+          (
+            sum(rate(caddy_http_request_duration_seconds_count{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(caddy_http_request_duration_seconds_count[5m])), 0.001)
+          ) > 0.05
+          and
+          sum(rate(caddy_http_request_duration_seconds_count[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Caddy 5xx rate is above 5%"
+          description: "More than 5% of Caddy-handled requests returned 5xx responses for at least 5 minutes."
+
+  - name: farm360-host-resources
+    rules:
+      - alert: HostHighCPU
+        expr: 1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host CPU usage is above 90%"
+          description: "Average host CPU utilization has exceeded 90% for at least 10 minutes."
+
+      - alert: HostLowMemory
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host available memory is below 10%"
+          description: "Available host memory has remained below 10% for at least 5 minutes."
+
+      - alert: HostLowDiskSpace
+        expr: |
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+          /
+          node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"} < 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host filesystem has less than 10% free"
+          description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.device }} has less than 10% free space."
+
+      - alert: ContainerHighCPU
+        expr: rate(container_cpu_usage_seconds_total{container!=""}[5m]) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container CPU usage exceeds one core"
+          description: "Container {{ $labels.name }} has used more than one CPU core for at least 10 minutes."
+
+      - alert: ContainerHighMemory
+        expr: |
+          container_memory_working_set_bytes{container!=""}
+          /
+          container_spec_memory_limit_bytes{container!=""} > 0.9
+          and
+          container_spec_memory_limit_bytes{container!=""} > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container memory usage is above 90% of its limit"
+          description: "Container {{ $labels.name }} is close to its configured memory limit."

@@ -14,13 +14,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
-DB_DIR="$SCRIPT_DIR/farm360_db"
-AUTH_DIR="$SCRIPT_DIR/farm360_backend/auth-service"
-FARM_DIR="$SCRIPT_DIR/farm360_backend/farm-service"
-WORKER_DIR="$SCRIPT_DIR/farm360_backend/worker-service"
-SP_DIR="$SCRIPT_DIR/farm360_backend/sp-service"
-FRONTEND_DIR="$SCRIPT_DIR/farm360_frontend"
-ADMIN_DIR="$SCRIPT_DIR/farm360_admin"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+DB_DIR="$REPO_ROOT/farm360_db"
+AUTH_DIR="$REPO_ROOT/farm360_backend/auth-service"
+FARM_DIR="$REPO_ROOT/farm360_backend/farm-service"
+WORKER_DIR="$REPO_ROOT/farm360_backend/worker-service"
+SP_DIR="$REPO_ROOT/farm360_backend/sp-service"
+FRONTEND_DIR="$REPO_ROOT/farm360_frontend"
+ADMIN_DIR="$REPO_ROOT/farm360_admin"
 LOGS_DIR="$SCRIPT_DIR/.logs"
 PID_FILE="$LOGS_DIR/farm360.pids"
 
@@ -86,8 +87,8 @@ stop_all() {
   fi
 
   # Stop Caddy reverse proxy if running
-  if [ -f "$SCRIPT_DIR/docker/run-caddy-native.sh" ]; then
-    "$SCRIPT_DIR/docker/run-caddy-native.sh" --stop >/dev/null 2>&1 || true
+  if [ -f "$SCRIPT_DIR/run-caddy-native.sh" ]; then
+    "$SCRIPT_DIR/run-caddy-native.sh" --stop >/dev/null 2>&1 || true
   fi
 
   # Fallback: kill anything still on our ports (including parent nodemon)
@@ -222,7 +223,7 @@ if command -v psql &>/dev/null; then
 
   if [ "${#MISSING_DBS[@]}" -gt 0 ]; then
     error "Missing or unreachable database(s): ${MISSING_DBS[*]}"
-    error "Run once in your terminal: ${BOLD}./farm360_db/setup-db.sh${RESET}"
+    error "Run once in your terminal: ${BOLD}../farm360_db/setup-db.sh${RESET}"
     exit 1
   fi
 else
@@ -355,10 +356,10 @@ section "REVERSE PROXY (CADDY)"
 
 CADDY_RUNNING=false
 if $START_CADDY; then
-  if [ -x "$SCRIPT_DIR/docker/run-caddy-native.sh" ]; then
-    "$SCRIPT_DIR/docker/run-caddy-native.sh" && CADDY_RUNNING=true || warn "Caddy failed to start; services remain accessible on localhost ports."
+  if [ -x "$SCRIPT_DIR/run-caddy-native.sh" ]; then
+    "$SCRIPT_DIR/run-caddy-native.sh" && CADDY_RUNNING=true || warn "Caddy failed to start; services remain accessible on localhost ports."
   else
-    warn "docker/run-caddy-native.sh not executable or not found"
+    warn "run-caddy-native.sh not executable or not found"
   fi
 else
   warn "Skipping Caddy (--no-caddy flag specified)"
