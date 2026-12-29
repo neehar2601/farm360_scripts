@@ -27,7 +27,8 @@ FarmSight 360 uses a **Decentralized 4-Database-per-Service Architecture** where
                ▼                           ▼                           ▼
 ┌─────────────────────────────────────────────────────────────────────────────────────┐
 │                 BACKEND MICROSERVICES CLUSTER (Internal HTTP Mesh)                  │
-│            (Protected via X-Internal-Token; /farm/internal/* blocked @ :80)         │
+│   (Protected via X-Internal-Token; /auth/internal/*, /farm/internal/*, /internal/*  │
+│    blocked at Caddy on :80 and :8081)                                               │
 ├─────────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                     │
 │  ┌────────────────┐   ┌────────────────┐   ┌────────────────┐   ┌────────────────┐  │
@@ -112,20 +113,31 @@ cd ../Scripts
 node ../farm360_db/migrate_legacy_data.js
 ```
 
+> **Note on `setup.sh`:** `Scripts/setup.sh` automates system package installation (`apt`, `dnf`, or `pacman`), Node.js (`NODE_MAJOR=20` by default), PostgreSQL installation, `npm ci`/`npm install`, `.env` file creation from `.env.example`, and launching `start.sh` (pass `--no-start` to skip launching, or pass `start.sh` flags such as `--prod`). Note that `setup.sh` expects the `farm360_*` project folders and `start.sh` in its own directory (`ROOT`).
+
 #### 3. Start All Services (`./start.sh`)
 ```bash
-./start.sh               # Checks all 4 DBs, applies pending migrations, starts 4 services + frontend
-./start.sh --status      # Check health & PIDs of all running services
-./start.sh --restart     # Restart all services cleanly
-./start.sh --stop        # Stop all services
+./start.sh                    # Checks all 4 DBs, runs migrations, starts 4 backend services + frontend + admin + Caddy
+./start.sh --prod             # Use `npm start` instead of `npm run dev` for backend services
+./start.sh --skip-migrations  # Skip the database migration check
+./start.sh --no-caddy         # Skip starting the Caddy reverse proxy
+./start.sh --restart          # Stop + start all services and Caddy
+./start.sh --stop             # Stop all background services and Caddy
 ```
 
-#### 4. Start Caddy Reverse Proxy (Optional, for `:80` & `:8081`)
+`start.sh` writes service logs to `Scripts/.logs/<service>.log` (and migration logs to `Scripts/.logs/migrations.log`) and records background PIDs in `Scripts/.logs/farm360.pids`.
+
+#### 4. Caddy Reverse Proxy (`./run-caddy-native.sh`)
+
+`./start.sh` starts Caddy automatically unless `--no-caddy` is passed, and `./start.sh --stop` stops it. You can also manage Caddy directly:
 ```bash
-./run-caddy-native.sh
+./run-caddy-native.sh           # Validate Caddyfile and start Caddy in the background
+./run-caddy-native.sh --status  # Check whether native Caddy is running
+./run-caddy-native.sh --reload  # Reload Caddyfile via 127.0.0.1:2019
+./run-caddy-native.sh --stop    # Stop native Caddy
 ```
 
-The native Caddy runner requires an already-installed Caddy v2 executable on `PATH` (or `CADDY_BIN`); it does not download binaries or invoke `sudo`. Its admin API listens on `127.0.0.1:2019`, and Caddy's `/metrics` endpoint is therefore available only to local scrapers. The public `:80` and `:8081` sites return 404 for `/metrics`. Binding the public site to port 80 may require a capability on Linux; if needed, grant it yourself with `sudo setcap cap_net_bind_service=+ep "$(command -v caddy)"` after installing Caddy.
+The native Caddy runner requires an already-installed Caddy v2 executable on `PATH` (or `CADDY_BIN`); it does not download binaries or invoke `sudo`. It stores its PID and logs under `Scripts/.monitoring/native/run/caddy.pid` and `Scripts/.monitoring/native/logs/caddy.log`. Its admin API listens on `127.0.0.1:2019`, and Caddy's `/metrics` endpoint is therefore available only to local scrapers. The public `:80` and `:8081` sites return `404` for `/metrics*` and for internal routes (`/auth/internal/*`, `/farm/internal/*`, `/internal/*`). On `:80`, `/admin/*` also returns `404` (Super Admin APIs are isolated to `:8081`). For `/farm/*` and `/workers*` / `/attendance*` / `/finance*`, requests with `Accept: *text/html*` fall through to the SPA frontend/admin, while API requests are proxied to `farm-service` (`:4001`) and `worker-service` (`:4002`). Binding the public site to port 80 may require a capability on Linux; if needed, grant it yourself with `sudo setcap cap_net_bind_service=+ep "$(command -v caddy)"` after installing Caddy.
 
 #### 5. Native Prometheus and Grafana (no Docker)
 
@@ -149,9 +161,10 @@ sudo systemctl disable --now prometheus.service prometheus-node-exporter.service
 
 Install Caddy v2 separately if you want the native reverse proxy and its metrics; use Caddy's official installation instructions for your Linux distribution. The runner will not fetch it.
 
-Start the application and Caddy first, then start native Prometheus and node_exporter:
+Start the application and Caddy first, then start native Prometheus, node_exporter, and postgres_exporter:
 ```bash
 ./start.sh
+./monitoring-native.sh check-config
 ./monitoring-native.sh start
 ./monitoring-native.sh status
 ```
@@ -201,9 +214,9 @@ export DB_MONITOR_PASSWORD
 echo
 ./monitoring-native.sh start
 ```
-For RDS, set the hostname and port to the RDS endpoint and use TLS (`DB_SSLMODE=require`, or `verify-full` with the provider CA available to lib/pq). The native exporter listens only on `127.0.0.1:9187`; Prometheus scrapes it there. The helper never sources `.env`, writes the password to disk, or prints it; the exporter keeps it in its process environment until stopped. Keep the shell variable set only while needed and clear it after stopping monitoring with `unset DB_MONITOR_PASSWORD`.
+For RDS, set the hostname and port to the RDS endpoint and use TLS (`DB_SSLMODE=require`, or `verify-full` with the provider CA available to lib/pq). The native exporter listens only on `127.0.0.1:9187`; Prometheus scrapes it there. If `DB_MONITOR_*` / `DB_SSLMODE` variables are not exported in the shell, `monitoring-native.sh` reads only those monitoring keys from `Scripts/.env` (exported shell variables take precedence). It never writes the password to disk or prints it; the exporter keeps it in its process environment until stopped. Keep any shell variable set only while needed and clear it after stopping monitoring with `unset DB_MONITOR_PASSWORD`.
 
-Grafana is optional. Set a unique password in the current shell, then start its process; its UI binds only to loopback:
+Grafana is optional. Set `GRAFANA_ADMIN_PASSWORD` in the current shell (it is not read from `.env` by `monitoring-native.sh`), then start its process; its UI binds only to loopback:
 ```bash
 read -rsp 'Grafana admin password: ' GRAFANA_ADMIN_PASSWORD
 export GRAFANA_ADMIN_PASSWORD
@@ -212,7 +225,7 @@ echo
 unset GRAFANA_ADMIN_PASSWORD
 ```
 
-Open Grafana at `http://127.0.0.1:3000`; the Prometheus datasource and Farm360 Operations Overview dashboard are provisioned from this directory. Stop the Scripts-managed native processes with `./monitoring-native.sh stop`. cAdvisor/container-level metrics are Docker-only; the native mode uses node_exporter for host CPU, memory, and filesystem metrics.
+Open Grafana at `http://127.0.0.1:3000`; the Prometheus datasource and Farm360 Operations Overview dashboard are provisioned from this directory. Stop only Grafana with `./monitoring-native.sh stop-grafana`, or stop all Scripts-managed native monitoring processes with `./monitoring-native.sh stop`. cAdvisor/container-level metrics are Docker-only; the native mode uses node_exporter for host CPU, memory, and filesystem metrics.
 
 ---
 
@@ -221,7 +234,14 @@ Open Grafana at `http://127.0.0.1:3000`; the Prometheus datasource and Farm360 O
 Docker Compose runs the 4 backend microservices, migration runner, frontend, admin console, and Caddy reverse proxy in containers while connecting to your PostgreSQL instance (either on the host via `db-proxy` or an external RDS/Postgres host).
 
 #### 1. Prepare Environment File
-Keep the existing `.env` in `Scripts`; do not overwrite it with the example. Add a unique `GRAFANA_ADMIN_PASSWORD` and dedicated `DB_MONITOR_USER=farm360_monitor` and `DB_MONITOR_PASSWORD` to that file; do not reuse `DB_USER`/`DB_PASSWORD`. `DB_HOST` and `DB_PORT` are reused for the exporter connection. In this Compose file, `db-proxy` uses host networking and listens on host port 5433; use `DB_HOST=host.docker.internal` and `DB_PORT=5433` for local host PostgreSQL. The `host.docker.internal:host-gateway` mapping is explicitly added to the exporter, so it can reach that host listener from the Compose bridge. For RDS use its endpoint and port 5432, and set `DB_SSLMODE=require` (or `verify-full` with the provider CA available). The Docker UI ports bind to loopback only. If `172.30.250.0/29` conflicts with a local or Docker route, change `CADDY_ADMIN_SUBNET` and choose an unused `CADDY_ADMIN_IP` inside it.
+Copy `Scripts/.env.docker.example` to `Scripts/.env` (or keep your existing `Scripts/.env`; do not overwrite a populated `.env` with the example). Configure:
+- **Database**: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `AUTH_DB_NAME`, `FARM_DB_NAME`, `WORKER_DB_NAME`, `SP_DB_NAME`. In this Compose file, `db-proxy` uses host networking and listens on host port `5433` (forwarding to `127.0.0.1:5432`); use `DB_HOST=host.docker.internal` and `DB_PORT=5433` for local host PostgreSQL. For RDS use its endpoint and port `5432`, and set `DB_SSLMODE=require` (or `verify-full` with the provider CA available).
+- **Secrets**: `JWT_SECRET`, `REFRESH_TOKEN_SECRET`, `SP_JWT_SECRET`, `SP_REFRESH_TOKEN_SECRET`, `INTERNAL_SERVICE_TOKEN`, `SUPER_ADMIN_SECRET`.
+- **Monitoring & Postgres Exporter**: `GRAFANA_ADMIN_USER` (default `admin`), a unique `GRAFANA_ADMIN_PASSWORD`, and dedicated `DB_MONITOR_USER=farm360_monitor`, `DB_MONITOR_PASSWORD`, `DB_MONITOR_DATABASE` (default `farm360_auth`), `DB_SSLMODE` (default `prefer`). Do not reuse `DB_USER`/`DB_PASSWORD`. `DB_HOST` and `DB_PORT` are reused for the exporter connection (`host.docker.internal:host-gateway` is explicitly added to `postgres-exporter`).
+- **Ports & Retention (optional)**: `PROMETHEUS_PORT` (`9090`), `GRAFANA_PORT` (`3000`), `PROMETHEUS_RETENTION` (`15d`), `PROMETHEUS_RETENTION_SIZE` (`10GB`), `CADDY_ADMIN_SUBNET` (`172.30.250.0/29`), `CADDY_ADMIN_IP` (`172.30.250.2`). If `172.30.250.0/29` conflicts with a local or Docker route, change `CADDY_ADMIN_SUBNET` and choose an unused `CADDY_ADMIN_IP` inside it.
+- **App URL & Optional Integrations**: `FRONTEND_URL`, CloudWatch (`CLOUDWATCH_ENABLED`, `AWS_REGION`, `CLOUDWATCH_LOG_GROUP`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), and SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`).
+
+The Docker monitoring UI ports (`127.0.0.1:9090` and `127.0.0.1:3000`) bind to loopback only, while Caddy exposes `80`, `443`, and `8081`.
 
 #### 2. Ensure the 4 Databases Exist in PostgreSQL
 If using host PostgreSQL, run once on the host:
@@ -265,13 +285,13 @@ Prometheus alert rules cover scrape failures, elevated application/Caddy 5xx rat
 
 | Component | Via Caddy Proxy (Recommended) | Direct Local Port | Database | Documentation |
 |---|---|---|---|---|
-| **Farmer & SP Web App** (`farm360_frontend`) | `http://localhost` (`:80`) | `http://localhost:5173` | — | [farm360_frontend/README.md](./farm360_frontend/README.md) |
-| **Super Admin Console** (`farm360_admin`) | `http://localhost:8081` (`:8081`) | `http://localhost:5174` | — | [farm360_admin/README.md](./farm360_admin/README.md) |
-| **Backend Master Guide** (`farm360_backend`) | — | — | All 4 DBs | [farm360_backend/README.md](./farm360_backend/README.md) |
-| **Auth Service** (`auth-service`) | `http://localhost/auth/*`, `/admin/*` | `http://localhost:4000` | `farm360_auth` | [farm360_backend/auth-service/README.md](./farm360_backend/auth-service/README.md) |
-| **Farm Service** (`farm-service`) | `http://localhost/farm/*` | `http://localhost:4001` | `farm360_farm` | [farm360_backend/farm-service/README.md](./farm360_backend/farm-service/README.md) |
-| **Worker Service** (`worker-service`) | `http://localhost/workers*`, `/attendance*`, `/finance*` | `http://localhost:4002` | `farm360_worker` | [farm360_backend/worker-service/README.md](./farm360_backend/worker-service/README.md) |
-| **SP Service** (`sp-service`) | `http://localhost/api/sp/*` | `http://localhost:4003` | `farm360_sp` | [farm360_backend/sp-service/README.md](./farm360_backend/sp-service/README.md) |
-| **4-Database Migrations** (`farm360_db`) | — | `localhost:5432` | All 4 DBs | [farm360_db/README.md](./farm360_db/README.md) |
-| **SP Database Guide** (`farm360_db/sp`) | — | `localhost:5432` | `farm360_sp` | [farm360_db/sp/README.md](./farm360_db/sp/README.md) |
-| **Centralized Docs Hub** (`docs`) | — | — | — | [docs/README.md](./docs/README.md) |
+| **Farmer & SP Web App** (`farm360_frontend`) | `http://localhost` (`:80`) | `http://localhost:5173` | — | [farm360_frontend/README.md](../farm360_frontend/README.md) |
+| **Super Admin Console** (`farm360_admin`) | `http://localhost:8081` (`:8081`) | `http://localhost:5174` | — | [farm360_admin/README.md](../farm360_admin/README.md) |
+| **Backend Master Guide** (`farm360_backend`) | — | — | All 4 DBs | [farm360_backend/README.md](../farm360_backend/README.md) |
+| **Auth Service** (`auth-service`) | `http://localhost/auth/*`, `/uploads/*` (`:80` & `:8081`); `/admin/*` (`:8081` only) | `http://localhost:4000` | `farm360_auth` | [farm360_backend/auth-service/README.md](../farm360_backend/auth-service/README.md) |
+| **Farm Service** (`farm-service`) | `http://localhost/farm/*` (non-HTML API requests) | `http://localhost:4001` | `farm360_farm` | [farm360_backend/farm-service/README.md](../farm360_backend/farm-service/README.md) |
+| **Worker Service** (`worker-service`) | `http://localhost/workers*`, `/attendance*`, `/finance*` (non-HTML API requests) | `http://localhost:4002` | `farm360_worker` | [farm360_backend/worker-service/README.md](../farm360_backend/worker-service/README.md) |
+| **SP Service** (`sp-service`) | `http://localhost/api/sp/*` | `http://localhost:4003` | `farm360_sp` | [farm360_backend/sp-service/README.md](../farm360_backend/sp-service/README.md) |
+| **4-Database Migrations** (`farm360_db`) | — | `localhost:5432` | All 4 DBs | [farm360_db/README.md](../farm360_db/README.md) |
+| **SP Database Guide** (`farm360_db/sp`) | — | `localhost:5432` | `farm360_sp` | [farm360_db/sp/README.md](../farm360_db/sp/README.md) |
+| **Centralized Docs Hub** (`docs`) | — | — | — | [docs/README.md](../docs/README.md) |
